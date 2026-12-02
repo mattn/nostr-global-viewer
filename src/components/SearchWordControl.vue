@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from "vue"
+import { loggedIn } from "../store";
 
 const props = withDefaults(
   defineProps<{
@@ -42,7 +43,7 @@ const eventType = computed({
       <div>
         <label for="search">検索キーワード: </label>
         <input class="p-index-search__input" type="search" id="search" v-model="searchWords"
-          :disabled="eventType !== 'all' && eventType !== 'reply' && eventType !== 'chat'" />
+          :disabled="eventType !== 'all' && eventType !== 'reply' && eventType !== 'chat' && eventType !== 'dm'" />
       </div>
       <br>
       <div>
@@ -50,13 +51,17 @@ const eventType = computed({
         <input class="" type="radio" name="eventType" id="eventTypeAll" value="all" v-model="eventType" checked />
         <label for="eventTypeAll">全て</label>
       </div>
-      <div>
+      <div v-if="loggedIn">
         <input class="" type="radio" name="eventType" id="eventTypeReply" value="reply" v-model="eventType" />
         <label for="eventTypeReply">自分宛の返信</label>
       </div>
-      <div>
+      <div v-if="loggedIn">
         <input class="" type="radio" name="eventType" id="eventTypeReaction" value="reaction" v-model="eventType" />
         <label for="eventTypeReaction">自分宛のリアクション</label>
+      </div>
+      <div v-if="loggedIn">
+        <input class="" type="radio" name="eventType" id="eventTypeDm" value="dm" v-model="eventType" />
+        <label for="eventTypeDm">自分宛のダイレクトメッセージ</label>
       </div>
       <!-- div>
         <input class="" type="radio" name="eventType" id="eventTypeFav" value="fav" v-model="eventType" />

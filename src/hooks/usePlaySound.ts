@@ -26,7 +26,7 @@ export function playETWSSound() {
 }
 
 export default {
-  playActionSound : playActionSound,
-  playReactionSound : playReactionSound,
-  playETWSSound : playReactionSound,
+  playActionSound,
+  playReactionSound,
+  playETWSSound,
 }

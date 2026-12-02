@@ -41,6 +41,7 @@
 
 .p-index-body {
   flex-grow: 1;
+  min-width: 0;
 }
 
 .p-index-feeds {
@@ -78,7 +79,7 @@
     text-align: right;
   }
 
-  &__editer {
+  &__editor {
     display: flex;
     align-items: center;
     gap: 10px;

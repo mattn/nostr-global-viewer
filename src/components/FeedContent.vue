@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { Ref, onBeforeUnmount, onMounted, ref } from 'vue';
-import * as Nostr from "nostr-tools";
+import { decodeNip19, encodeNote, encodeNpub } from "../lib/nostr/encode";
 import axios, { AxiosResponse } from 'axios';
 import parser from 'html-dom-parser';
-import Bottleneck from 'bottleneck';
+import pLimit from 'p-limit';
 
 import { myBlockedEvents, myBlockList } from '../profile';
 
@@ -39,7 +39,7 @@ const props = defineProps({
     type: String,
     required: true,
   },
-  isLogined: {
+  loggedIn: {
     type: Boolean,
     required: true,
   },
@@ -131,12 +131,14 @@ function getTokens() {
 
   if (props.event.kind === 5) {
     rest = `This event has been deleted.(kind=5)\n${rest}`;
+  } else if (props.event.kind === 4 || props.event.kind === 14) {
+    rest = `🔐 ${rest}`;
   } else if (props.event.kind === 6) {
     let note = "";
     for (let i = 0; i < props.event.tags.length; ++i) {
       const t = props.event.tags[i];
       if (t[0] === 'e') {
-        note = Nostr.nip19.noteEncode(t[1]);
+        note = encodeNote(t[1]);
         break;
       }
     }
@@ -146,7 +148,7 @@ function getTokens() {
     for (let i = props.event.tags.length - 1; i >= 0; --i) {
       const t = props.event.tags[i];
       if (t[0] === 'e') {
-        note = Nostr.nip19.noteEncode(t[1]);
+        note = encodeNote(t[1]);
         break;
       }
     }
@@ -194,7 +196,7 @@ function getTokens() {
           if (0 <= num && num < props.event.tags.length) {
             const t = props.event.tags[num];
             if (t[0] === 'p') {
-              const href = '?' + Nostr.nip19.npubEncode(t[1]);
+              const href = '?' + encodeNpub(t[1]);
               if (props.getProfile) {
                 const profile = props.getProfile(t[1]);
                 let name = profile.display_name || profile.name || profile.pubkey.substring(profile.pubkey.length - 8);
@@ -206,7 +208,7 @@ function getTokens() {
                 tokens.value.push({ type: 'nostr', content: text, href });
               }
             } else if (t[0] === 'e') {
-              const href = '?' + Nostr.nip19.noteEncode(t[1]);
+              const href = '?' + encodeNote(t[1]);
               const id = t[1];
               tokens.value.push({ type: 'nostr-note', content: text, href, id });
             } else {
@@ -235,10 +237,6 @@ function getTokens() {
                   const v = getParam('v', text);
                   tokens.value.push({ type: "youtube", href: v, content: decodeURI(text) });
                 }
-              } else if (url.hostname.endsWith("twitter.com") || url.hostname.endsWith("x.com")) {
-                const src = encodeURI(text.replace("x.com", "twitter.com"));
-                twitterSources.push(src);
-                tokens.value.push({ type: "twitter", href: text, src, content: decodeURI(text) });
               } else {
                 try {
                   const ogp = ref({});
@@ -265,20 +263,20 @@ function getTokens() {
           }
         } else {
           try {
-            const data = Nostr.nip19.decode(text.replace('nostr:', '').replace('@', ''));
+            const data = decodeNip19(text.replace('nostr:', '').replace('@', ''));
             switch (data.type) {
               case "nevent": {
-                const href = '?' + Nostr.nip19.noteEncode(data.data.id);
+                const href = '?' + encodeNote(data.data.id);
                 const id = data.data.id;
                 tokens.value.push({ type: 'nostr-note', content: text, href, id });
               } break;
               case "note": {
-                const href = '?' + Nostr.nip19.noteEncode(data.data);
+                const href = '?' + encodeNote(data.data);
                 const id = data.data;
                 tokens.value.push({ type: 'nostr-note', content: text, href, id });
               } break;
               case "nprofile": {
-                const href = '?' + Nostr.nip19.npubEncode(data.data.pubkey);
+                const href = '?' + encodeNpub(data.data.pubkey);
                 if (props.getProfile) {
                   const profile = props.getProfile(data.data.pubkey);
                   let name = profile.display_name || profile.name || profile.pubkey.substring(profile.pubkey.length - 8);
@@ -291,7 +289,7 @@ function getTokens() {
                 }
               } break;
               case "npub": {
-                const href = '?' + Nostr.nip19.npubEncode(data.data);
+                const href = '?' + encodeNpub(data.data);
                 if (props.getProfile) {
                   const profile = props.getProfile(data.data);
                   let name = profile.display_name || profile.name || profile.pubkey.substring(profile.pubkey.length - 8);
@@ -324,18 +322,24 @@ function getTokens() {
   return tokens.value;
 }
 
-const limiter = new Bottleneck({
-  maxConcurrent: 1,
-  minTime: 3000,
-});
+const limit = pLimit(1);
+let lastRequestEnd = 0;
+const MIN_INTERVAL_MS = 3000;
 
 async function fetchWithLimiter(url: string): Promise<AxiosResponse | undefined> {
-  try {
-    return await limiter.schedule(() => axios.get(`https://api.allorigins.win/get?url=${encodeURIComponent(url)}`));
-  } catch (error) {
-    console.error('Request failed:', error);
-    return undefined;
-  }
+  return limit(async () => {
+    const wait = Math.max(0, lastRequestEnd + MIN_INTERVAL_MS - Date.now());
+    if (wait > 0) await new Promise(resolve => setTimeout(resolve, wait));
+    try {
+      const result = await axios.get(`https://api.allorigins.win/get?url=${encodeURIComponent(url)}`);
+      lastRequestEnd = Date.now();
+      return result;
+    } catch (error) {
+      console.error('Request failed:', error);
+      lastRequestEnd = Date.now();
+      return undefined;
+    }
+  });
 }
 
 const ogpCache = new Map<string, AxiosResponse>();
@@ -443,13 +447,13 @@ async function getOgp(url: string, ogp: Ref<{}>) {
             <FeedReplies v-bind:event="props.getEvent(token.id)" :get-profile="props.getProfile"
               :get-event="props.getEvent"></FeedReplies>
             <FeedContent :event="props.getEvent(token.id)" :get-event="props.getEvent" :speak-note="props.speakNote"
-              :volume="props.volume" :is-logined="props.isLogined" :post-event="props.postEvent"
+              :volume="props.volume" :logged-in="props.loggedIn" :post-event="props.postEvent"
               :get-profile="props.getProfile" :open-reply-post="props.openReplyPost"
               :open-quote-post="props.openQuotePost" :add-fav-event="props.addFavEvent"
               :add-repost-event="props.addRepostEvent">
             </FeedContent>
             <FeedFooter v-bind:event="props.getEvent(token.id)" :speak-note="props.speakNote" :volume="volume"
-              :is-logined="props.isLogined" :post-event="props.postEvent" :get-profile="props.getProfile"
+              :logged-in="props.loggedIn" :post-event="props.postEvent" :get-profile="props.getProfile"
               :open-reply-post="props.openReplyPost" :open-quote-post="props.openQuotePost"
               :add-fav-event="props.addFavEvent" :add-repost-event="props.addRepostEvent"></FeedFooter>
           </template>
@@ -487,7 +491,9 @@ async function getOgp(url: string, ogp: Ref<{}>) {
   font-size: 1.2em;
   white-space: pre-wrap;
   word-wrap: break-word;
-  word-break: break-all;
+  overflow-wrap: anywhere;
+  word-break: normal;
+  word-break: auto-phrase;
   padding: 0.4rem 0 0 0;
   margin: 0;
   color: #213547;
